@@ -54,7 +54,7 @@
     const FLIGHTS_ON   = true;
     // Live flight feeds block direct browser calls, so requests go through a relay.
     // Best: your own free Cloudflare Worker (see README) - paste its URL here, e.g. "https://skydom-flights.yourname.workers.dev/?url="
-    const FLIGHT_PROXY = "";
+    const FLIGHT_PROXY = "https://skydom-flights.namitas-ed.workers.dev/?url=";
     const FLIGHT_RADIUS_NM = 20;        // search radius around QEOP
     const FLIGHT_POLL_S    = 5;         // seconds between updates (APIs allow 1 request/second)
   </script>
