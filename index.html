@@ -34,6 +34,22 @@
     const MQTT_TOPIC   = "student/CASA0016/skydom/#";  // change to the group's topic
     const MODEL_URL    = "qeop.glb";
     // LIVE FLIGHTS
+    // LOOK - change colours here (any CSS colour)
+    const BASE_COLOR      = "#161214";   // the slab under the buildings
+    const BASE_OPACITY    = 1;           // 1 = solid, 0.5 = sticker shows through
+    const BUILDING_LOW    = "#faf6f0";   // short buildings
+    const BUILDING_HIGH   = "#e8622c";   // tallest buildings
+    const WALL_SHADE      = 0.55;        // walls darker than roofs so the 3D reads (0-1)
+    const HEIGHT_X        = 10;          // height exaggeration (real heights x this)
+    // LABELS - landmarks to orient by (lat, lon). Edit or add freely.
+    const LANDMARKS = [
+      { name: "London Stadium",  lat: 51.5386, lon: -0.0166, h: 16 },
+      { name: "Aquatics Centre", lat: 51.5399, lon: -0.0104, h: 24 },
+      { name: "UCL East",        lat: 51.5374, lon: -0.0118, h: 32 },
+      { name: "Westfield",       lat: 51.5432, lon: -0.0063, h: 18 },
+      { name: "VeloPark (N)",    lat: 51.5502, lon: -0.0153, h: 18 },
+      { name: "Here East (W)",   lat: 51.5466, lon: -0.0225, h: 18 }
+    ];
     const FLIGHTS_ON   = true;
     const FLIGHT_RADIUS_NM = 20;        // search radius around QEOP
     const FLIGHT_POLL_S    = 5;         // seconds between updates (APIs allow 1 request/second)
@@ -45,8 +61,8 @@
     vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
 
     <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
-    <a-light type="ambient" intensity="2.2"></a-light>
-    <a-light type="directional" position="1 2 2" intensity="2.5"></a-light>
+    <a-light type="ambient" intensity="1.3"></a-light>
+    <a-light type="directional" position="-1 3 2" intensity="2.4"></a-light>
 
     <!-- Everything inside this entity sits on the sticker. 1 unit = sticker width. -->
     <a-entity id="anchor" mindar-image-target="targetIndex: 0">
@@ -90,6 +106,39 @@
       }
     });
 
+
+    // Colour + exaggerate the model: buildings shaded by height, walls darker than roofs
+    function styleModel(obj) {
+      const lin = c => new THREE.Color(c).convertSRGBToLinear();
+      const low = lin(BUILDING_LOW), high = lin(BUILDING_HIGH);
+      obj.traverse(m => {
+        if (!m.isMesh) return;
+        const isBase = /base/i.test(m.name) || /base/i.test(m.parent && m.parent.name || "");
+        if (isBase) {
+          m.material = new THREE.MeshStandardMaterial({ color: lin(BASE_COLOR), roughness: 1, transparent: BASE_OPACITY < 1, opacity: BASE_OPACITY });
+          m.renderOrder = 0;
+          return;
+        }
+        let g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry;
+        g.scale(1, HEIGHT_X, 1);
+        g.computeVertexNormals();
+        g.computeBoundingBox();
+        const pos = g.attributes.position, nor = g.attributes.normal, ymax = g.boundingBox.max.y || 1;
+        const cols = new Float32Array(pos.count * 3), col = new THREE.Color();
+        for (let f = 0; f < pos.count; f += 3) {
+          // building height = highest vertex of the face's column; use the face's own top
+          const top = Math.max(pos.getY(f), pos.getY(f + 1), pos.getY(f + 2));
+          const t = Math.min(1, Math.max(0, (top / ymax - 0.25) / 0.75));
+          col.copy(low).lerp(high, t);
+          if (Math.abs(nor.getY(f)) < 0.5) col.multiplyScalar(WALL_SHADE);   // wall
+          for (let k = 0; k < 3; k++) cols.set([col.r, col.g, col.b], (f + k) * 3);
+        }
+        g.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+        m.geometry = g;
+        m.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0 });
+        m.renderOrder = 1;
+      });
+    }
     const hud = document.getElementById("hud");
     const anchor = document.getElementById("anchor");
     anchor.addEventListener("targetFound", () => { hud.textContent = "Skydom found"; hud.classList.add("found"); });
@@ -103,6 +152,7 @@
       real.addEventListener("model-loaded", () => {
         // auto-fit the model to the sticker width, whatever units it was exported in
         const obj = real.getObject3D("mesh");
+        styleModel(obj);
         // measure the model from its own geometry, independent of where the sticker is
         const box = new THREE.Box3();
         obj.traverse(m => {
@@ -117,20 +167,6 @@
         const c = new THREE.Vector3(); box.getCenter(c);
         obj.position.set(-c.x, -box.min.y, -c.z);
         real.object3D.scale.set(s, s, s);
-        // vertex colours are stored as sRGB; convert to linear so they render true (orange stays orange)
-        obj.traverse(m => {
-          if (!m.isMesh) return;
-          const c = m.geometry.attributes.color;
-          if (c) {
-            const out = new Float32Array(c.count * 3), col = new THREE.Color();
-            for (let i = 0; i < c.count; i++) {
-              col.setRGB(c.getX(i), c.getY(i), c.getZ(i)).convertSRGBToLinear();
-              out.set([col.r, col.g, col.b], i * 3);
-            }
-            m.geometry.setAttribute("color", new THREE.BufferAttribute(out, 3));
-          }
-          m.material = new THREE.MeshStandardMaterial({ vertexColors: !!c, roughness: 0.85, metalness: 0 });
-        });
         real.setAttribute("visible", true);
         document.getElementById("placeholder").remove();
         real.emit("site-ready");
@@ -176,12 +212,19 @@
     const LAT0 = STADIUM.lat, COS0 = Math.cos(LAT0 * Math.PI / 180);
     const params = new URLSearchParams(location.search);
     const FORCE_DEMO = params.has("demo");
+    const DEBUG = params.has("debug");
+    const v2 = j => (j.ac || j.aircraft || []).filter(a => a.lat != null && a.lon != null && a.alt_baro !== "ground").map(a => ({
+      id: a.hex, label: (a.flight || a.r || a.hex || "").trim(), lat: a.lat, lon: a.lon,
+      ft: typeof a.alt_baro === "number" ? a.alt_baro : (a.alt_geom || 0), kt: a.gs || 0, trk: a.track ?? a.true_heading ?? 0 }));
     const SOURCES = [
-      (la, lo, r) => `https://api.adsb.lol/v2/lat/${la}/lon/${lo}/dist/${r}`,
-      (la, lo, r) => `https://api.airplanes.live/v2/point/${la}/${lo}/${r}`,
-      (la, lo, r) => `https://opendata.adsb.fi/api/v2/lat/${la}/lon/${lo}/dist/${r}`
+      { name: "adsb.lol",       url: (la, lo, r) => `https://api.adsb.lol/v2/lat/${la}/lon/${lo}/dist/${r}`, parse: v2 },
+      { name: "airplanes.live", url: (la, lo, r) => `https://api.airplanes.live/v2/point/${la}/${lo}/${r}`, parse: v2 },
+      { name: "adsb.fi",        url: (la, lo, r) => `https://opendata.adsb.fi/api/v2/lat/${la}/lon/${lo}/dist/${r}`, parse: v2 },
+      { name: "OpenSky",        url: (la, lo, r) => { const dLa = r / 60, dLo = r / 60 / Math.cos(la * Math.PI / 180);
+          return `https://opensky-network.org/api/states/all?lamin=${(+la - dLa).toFixed(3)}&lomin=${(+lo - dLo).toFixed(3)}&lamax=${(+la + dLa).toFixed(3)}&lomax=${(+lo + dLo).toFixed(3)}`; },
+        parse: j => (j.states || []).filter(x => x[5] != null && x[6] != null && !x[8]).map(x => ({
+          id: x[0], label: (x[1] || x[0]).trim(), lat: x[6], lon: x[5], ft: (x[7] || 0) / 0.3048, kt: (x[9] || 0) / 0.5144, trk: x[10] || 0 })) }
     ];
-    const SOURCE_NAMES = ["adsb.lol", "airplanes.live", "adsb.fi"];
     const hud = document.getElementById("hud");
     let status = "flights: connecting...";
 
@@ -222,30 +265,46 @@
           el.setAttribute("width", 120); el.setAttribute("position", `${x} 1 ${z}`); el.setAttribute("rotation", "-90 0 0");
           this.el.appendChild(el);
         });
+        // landmark pins + labels
+        LANDMARKS.forEach(l => {
+          const p = toModel(l.lat, l.lon), h = l.h || 18;
+          const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, h, 6), new THREE.MeshBasicMaterial({ color: 0xfaf6f0 }));
+          pin.position.set(p.x, h / 2, p.z); root.add(pin);
+          const dot = new THREE.Mesh(new THREE.SphereGeometry(0.9, 10, 8), new THREE.MeshBasicMaterial({ color: 0xe8622c }));
+          dot.position.set(p.x, 0.6, p.z); root.add(dot);
+          const tag = document.createElement("a-entity");
+          tag.setAttribute("position", `${p.x} ${h + 2.6} ${p.z}`);
+          tag.setAttribute("look-at", "[camera]");
+          const w = l.name.length * 1.5 + 3;
+          tag.innerHTML = `<a-plane width="${w}" height="4.6" color="#161214" opacity="0.82"></a-plane>
+                           <a-text value="${l.name}" color="#ffffff" align="center" width="58" position="0 0 0.05"></a-text>`;
+          this.el.appendChild(tag);
+        });
         this.poll();
         this.timer = setInterval(() => this.poll(), FLIGHT_POLL_S * 1000);
       },
       async poll() {
         if (FORCE_DEMO) return this.demo();
-        const c = toLatLonCentre();
-        for (let i = 0; i < SOURCES.length; i++) {
+        const c = toLatLonCentre(), errs = [];
+        // stick with the source that worked last time, try the others if it fails
+        const order = [...SOURCES.keys()].sort((a, b) => (b === this.good) - (a === this.good));
+        for (const i of order) {
+          const src = SOURCES[i];
           try {
-            const r = await fetch(SOURCES[i](c.lat.toFixed(4), c.lon.toFixed(4), FLIGHT_RADIUS_NM), { cache: "no-store" });
-            if (!r.ok) throw new Error(r.status);
-            const j = await r.json();
-            const list = (j.ac || j.aircraft || []).filter(a => a.lat != null && a.lon != null && a.alt_baro !== "ground");
-            this.ingest(list.map(a => ({
-              id: a.hex, label: (a.flight || a.r || a.hex || "").trim(),
-              lat: a.lat, lon: a.lon, ft: typeof a.alt_baro === "number" ? a.alt_baro : (a.alt_geom || 0),
-              kt: a.gs || 0, trk: a.track ?? a.true_heading ?? 0
-            })));
-            status = `LIVE · ${list.length} planes`;
-            this.failures = 0;
+            const r = await fetch(src.url(c.lat.toFixed(4), c.lon.toFixed(4), FLIGHT_RADIUS_NM), { cache: "no-store" });
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            const list = src.parse(await r.json());
+            this.ingest(list);
+            this.good = i; this.failures = 0;
+            status = `LIVE · ${list.length} planes` + (DEBUG ? ` · ${src.name}` : "");
+            hud.dataset.flights = status;
             return;
-          } catch (e) { /* try next source */ }
+          } catch (e) { errs.push(`${src.name}: ${e.message || e}`); }
         }
         this.failures = (this.failures || 0) + 1;
-        if (this.failures >= 2) this.demo(); else status = "flights: retrying...";
+        if (DEBUG) { hud.dataset.flights = errs.join(" | "); status = hud.dataset.flights; }
+        if (this.failures >= 2) { this.demo(); if (DEBUG) hud.dataset.flights = "DEMO · " + errs.join(" | "); }
+        else if (!DEBUG) status = "flights: retrying...";
       },
       demo() {   // two simulated approaches so the piece still works offline
         const t = Date.now() / 1000;

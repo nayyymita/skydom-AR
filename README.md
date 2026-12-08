@@ -30,11 +30,17 @@ For testing on a laptop, VS Code Live Server on localhost works too, using the w
 5. Save as `qeop.glb` next to `index.html`. Aim for under 5 MB.
 The page auto-scales the model to the sticker's width and sits it on the surface, so export units don't matter.
 
+## Changing the look
+Top of `index.html`: `BASE_COLOR`, `BASE_OPACITY`, `BUILDING_LOW`, `BUILDING_HIGH`, `WALL_SHADE`, `HEIGHT_X` (height exaggeration, default 10).
+Landmark labels are the `LANDMARKS` list right below: name, lat, lon, pin height. UCL East is placed by coordinates; the model's building data predates Marshgate/One Pool Street, so there's no building under that pin.
+Buildings with less than one storey of height in the source data are raised to 3 m.
+
 ## Live flights over QEOP
 Planes within 20 nautical miles fly over the model in real time: heading, altitude label, and a fading trail.
 - **Place the sticker with its top (the N badge) pointing north.** Use any phone compass app once. The sticker is the map, so it doesn't need the phone's compass after that.
 - Data: free ADS-B feeds, tried in order: adsb.lol, airplanes.live, adsb.fi. Updates every 5 s; motion is smoothed between updates.
 - Distance is squashed beyond the park so far-away planes still fit around the model. Height is squashed too: low London City approaches fly just above the buildings, cruising jets higher up.
+- Add `?debug` to the URL to see which feed answered, or why each one failed.
 - If none of the feeds answer, it switches to two labelled DEMO flights. For a guaranteed demo, open the page with `?demo=1` at the end of the URL.
 - Scanning tip: start roughly above the sticker, then tilt. Detection is easiest near top-down; once locked it keeps tracking at an angle.
 
