@@ -41,16 +41,20 @@
     const BUILDING_HIGH   = "#e8622c";   // tallest buildings
     const WALL_SHADE      = 0.55;        // walls darker than roofs so the 3D reads (0-1)
     const HEIGHT_X        = 10;          // height exaggeration (real heights x this)
+    const SITE_SCALE      = 1.5;         // model size vs the printed sticker (1 = same width)
     // LABELS - landmarks to orient by (lat, lon). Edit or add freely.
     const LANDMARKS = [
-      { name: "London Stadium",  lat: 51.5386, lon: -0.0166, h: 16 },
-      { name: "Aquatics Centre", lat: 51.5399, lon: -0.0104, h: 24 },
-      { name: "UCL East",        lat: 51.5374, lon: -0.0118, h: 32 },
+      { name: "London Stadium",  lat: 51.5386, lon: -0.0166, h: 14 },
+      { name: "Aquatics Centre", lat: 51.5399, lon: -0.0104, h: 27 },
+      { name: "UCL East",        lat: 51.5374, lon: -0.0118, h: 40 },
       { name: "Westfield",       lat: 51.5432, lon: -0.0063, h: 18 },
       { name: "VeloPark (N)",    lat: 51.5502, lon: -0.0153, h: 18 },
       { name: "Here East (W)",   lat: 51.5466, lon: -0.0225, h: 18 }
     ];
     const FLIGHTS_ON   = true;
+    // Live flight feeds block direct browser calls, so requests go through a relay.
+    // Best: your own free Cloudflare Worker (see README) - paste its URL here, e.g. "https://skydom-flights.yourname.workers.dev/?url="
+    const FLIGHT_PROXY = "";
     const FLIGHT_RADIUS_NM = 20;        // search radius around QEOP
     const FLIGHT_POLL_S    = 5;         // seconds between updates (APIs allow 1 request/second)
   </script>
@@ -166,7 +170,9 @@
         const s = 1 / Math.max(size.x, size.z);
         const c = new THREE.Vector3(); box.getCenter(c);
         obj.position.set(-c.x, -box.min.y, -c.z);
-        real.object3D.scale.set(s, s, s);
+        real.object3D.scale.set(s * SITE_SCALE, s * SITE_SCALE, s * SITE_SCALE);
+        // keep the sensor panel just beyond the (bigger) model's far edge
+        document.getElementById("panel").setAttribute("position", `0 0.3 ${-(0.5 * SITE_SCALE + 0.35)}`);
         real.setAttribute("visible", true);
         document.getElementById("placeholder").remove();
         real.emit("site-ready");
@@ -275,6 +281,7 @@
           const tag = document.createElement("a-entity");
           tag.setAttribute("position", `${p.x} ${h + 2.6} ${p.z}`);
           tag.setAttribute("look-at", "[camera]");
+          tag.setAttribute("scale", `${1 / SITE_SCALE} ${1 / SITE_SCALE} ${1 / SITE_SCALE}`);
           const w = l.name.length * 1.5 + 3;
           tag.innerHTML = `<a-plane width="${w}" height="4.6" color="#161214" opacity="0.82"></a-plane>
                            <a-text value="${l.name}" color="#ffffff" align="center" width="58" position="0 0 0.05"></a-text>`;
@@ -285,21 +292,33 @@
       },
       async poll() {
         if (FORCE_DEMO) return this.demo();
+        if (this.busy) return; this.busy = true;
+        try { await this.pollOnce(); } finally { this.busy = false; }
+      },
+      async pollOnce() {
         const c = toLatLonCentre(), errs = [];
         // stick with the source that worked last time, try the others if it fails
-        const order = [...SOURCES.keys()].sort((a, b) => (b === this.good) - (a === this.good));
-        for (const i of order) {
-          const src = SOURCES[i];
+        const routes = [];
+        const wraps = [];
+        if (FLIGHT_PROXY) wraps.push({ via: "proxy", w: u => FLIGHT_PROXY + encodeURIComponent(u) });
+        wraps.push({ via: "direct", w: u => u });
+        wraps.push({ via: "allorigins", w: u => "https://api.allorigins.win/raw?url=" + encodeURIComponent(u) });
+        wraps.push({ via: "corsproxy", w: u => "https://corsproxy.io/?url=" + encodeURIComponent(u) });
+        SOURCES.forEach((src, si) => wraps.forEach((w, wi) => routes.push({ src, key: si + ":" + wi, url: w.w(src.url(c.lat.toFixed(4), c.lon.toFixed(4), FLIGHT_RADIUS_NM)), via: w.via })));
+        routes.sort((a, b) => (b.key === this.good) - (a.key === this.good));
+        for (const route of routes) {
+          const src = route.src;
           try {
-            const r = await fetch(src.url(c.lat.toFixed(4), c.lon.toFixed(4), FLIGHT_RADIUS_NM), { cache: "no-store" });
+            const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 4000);
+            const r = await fetch(route.url, { cache: "no-store", signal: ctl.signal }); clearTimeout(to);
             if (!r.ok) throw new Error("HTTP " + r.status);
             const list = src.parse(await r.json());
             this.ingest(list);
-            this.good = i; this.failures = 0;
-            status = `LIVE · ${list.length} planes` + (DEBUG ? ` · ${src.name}` : "");
+            this.good = route.key; this.failures = 0;
+            status = `LIVE · ${list.length} planes` + (DEBUG ? ` · ${src.name} via ${route.via}` : "");
             hud.dataset.flights = status;
             return;
-          } catch (e) { errs.push(`${src.name}: ${e.message || e}`); }
+          } catch (e) { errs.push(`${src.name}/${route.via}: ${e.name === "AbortError" ? "timeout" : (e.message || e)}`); }
         }
         this.failures = (this.failures || 0) + 1;
         if (DEBUG) { hud.dataset.flights = errs.join(" | "); status = hud.dataset.flights; }
@@ -330,7 +349,7 @@
             const obj = makePlane(); this.el.object3D.add(obj);
             const label = document.createElement("a-text");
             label.setAttribute("align", "center"); label.setAttribute("color", "#ffffff"); label.setAttribute("width", 70);
-            label.setAttribute("look-at", "[camera]"); this.el.appendChild(label);
+            label.setAttribute("look-at", "[camera]"); label.setAttribute("scale", `${1 / SITE_SCALE} ${1 / SITE_SCALE} ${1 / SITE_SCALE}`); this.el.appendChild(label);
             const trailGeo = new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(new Float32Array(40 * 3), 3));
             const trail = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ color: 0xfaf6f0, transparent: true, opacity: 0.5 }));
             this.el.object3D.add(trail);

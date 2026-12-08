@@ -30,8 +30,17 @@ For testing on a laptop, VS Code Live Server on localhost works too, using the w
 5. Save as `qeop.glb` next to `index.html`. Aim for under 5 MB.
 The page auto-scales the model to the sticker's width and sits it on the surface, so export units don't matter.
 
+## Making live flights work (Cloudflare relay, ~10 min, free)
+Flight feeds block requests from web pages ("Load failed" in `?debug`). A tiny relay fixes that:
+1. Sign up at dash.cloudflare.com (free) > Workers & Pages > Create > Create Worker > name it `skydom-flights` > Deploy.
+2. Edit code > replace everything with the contents of `proxy-worker.js` > Deploy.
+3. Copy its URL (like `https://skydom-flights.<you>.workers.dev`) and set in `index.html`:
+   `const FLIGHT_PROXY = "https://skydom-flights.<you>.workers.dev/?url=";`
+4. Commit and push. `?debug` should now say `LIVE · N planes · adsb.lol via proxy`.
+Without it, the page also tries two public relays (allorigins, corsproxy). They may work, but they are shared and unreliable, so don't rely on them for the presentation.
+
 ## Changing the look
-Top of `index.html`: `BASE_COLOR`, `BASE_OPACITY`, `BUILDING_LOW`, `BUILDING_HIGH`, `WALL_SHADE`, `HEIGHT_X` (height exaggeration, default 10).
+Top of `index.html`: `SITE_SCALE` (model size vs the sticker, default 1.5), `BASE_COLOR`, `BASE_OPACITY`, `BUILDING_LOW`, `BUILDING_HIGH`, `WALL_SHADE`, `HEIGHT_X` (height exaggeration, default 10).
 Landmark labels are the `LANDMARKS` list right below: name, lat, lon, pin height. UCL East is placed by coordinates; the model's building data predates Marshgate/One Pool Street, so there's no building under that pin.
 Buildings with less than one storey of height in the source data are raised to 3 m.
 
